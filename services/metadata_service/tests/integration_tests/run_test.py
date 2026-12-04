@@ -18,6 +18,7 @@ from .utils import (
     assert_paginated_api_get_response,
 )
 from services.data.postgres_async_db import RUN_INACTIVE_CUTOFF_TIME
+from services.data.tagging_utils import MAX_TAG_SIZE, MAX_USER_TAG_SET_SIZE
 import pytest
 
 pytestmark = [pytest.mark.integration_tests]
@@ -991,3 +992,70 @@ async def test_run_mutate_user_tags_concurrency(cli, db):
         await db.run_table_postgres.get_run(_run["flow_id"], _run["run_number"])
     ).body
     assert sorted(_run_in_db["tags"]) == sorted(expected_tag_set)
+
+
+async def test_run_tag_validations(cli, db):
+    _flow = (
+        await add_flow(
+            db, "TestFlow", "test_user-1", ["a_tag", "b_tag"], ["runtime:test"]
+        )
+    ).body
+
+    # Create run rejects invalid tag lists, empty/oversized tags, and > MAX_USER_TAG_SET_SIZE
+    await assert_api_post_response(
+        cli,
+        path="/flows/{flow_id}/run".format(**_flow),
+        payload={"user_name": "test_user", "tags": "not_a_list"},
+        status=400,
+    )
+    await assert_api_post_response(
+        cli,
+        path="/flows/{flow_id}/run".format(**_flow),
+        payload={"user_name": "test_user", "tags": [123]},
+        status=400,
+    )
+    for bad_tags in (
+        [""],
+        ["x" * (MAX_TAG_SIZE + 1)],
+        [f"t{i}" for i in range(MAX_USER_TAG_SET_SIZE + 1)],
+    ):
+        await assert_api_post_response(
+            cli,
+            path="/flows/{flow_id}/run".format(**_flow),
+            payload={"user_name": "test_user", "tags": bad_tags},
+            status=422,
+        )
+
+    # Valid run with MAX_USER_TAG_SET_SIZE tags succeeds, and adding one more fails with 422
+    full_tags = [f"t{i}" for i in range(MAX_USER_TAG_SET_SIZE)]
+    _run = await assert_api_post_response(
+        cli,
+        path="/flows/{flow_id}/run".format(**_flow),
+        payload={
+            "user_name": "test_user",
+            "tags": full_tags,
+            "system_tags": ["runtime:test"],
+        },
+        status=200,
+    )
+
+    for bad_payload in (
+        {"tags_to_add": [""]},
+        {"tags_to_add": ["x" * (MAX_TAG_SIZE + 1)]},
+        {"tags_to_remove": [""]},
+        {"tags_to_add": ["overflow_tag"]},
+    ):
+        await assert_api_patch_response(
+            cli,
+            "/flows/{flow_id}/runs/{run_number}/tag/mutate".format(**_run),
+            payload=bad_payload,
+            status=422,
+        )
+
+    # Replacing a tag keeps size at MAX_USER_TAG_SET_SIZE and succeeds
+    await assert_api_patch_response(
+        cli,
+        "/flows/{flow_id}/runs/{run_number}/tag/mutate".format(**_run),
+        payload={"tags_to_add": ["replacement"], "tags_to_remove": ["t0"]},
+        status=200,
+    )

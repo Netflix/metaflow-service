@@ -3,6 +3,11 @@ from itertools import chain
 
 from services.data.db_utils import DBResponse, encode_cursor, decode_cursor
 from services.data.models import RunRow
+from services.data.tagging_utils import (
+    validate_tag,
+    validate_tag_set_size,
+    validate_tags,
+)
 from services.utils import has_heartbeat_capable_version_tag, read_body
 from services.metadata_service.api.utils import format_response, handle_exceptions
 from services.data.postgres_async_db import AsyncPostgresDB
@@ -281,6 +286,8 @@ class RunApi(object):
                 description: invalid HTTP Request
             "405":
                 description: invalid HTTP Method
+            "422":
+                description: invalid tag value or tag set size
         """
         flow_name = request.match_info.get("flow_id")
 
@@ -288,6 +295,17 @@ class RunApi(object):
         user = body.get("user_name")
         tags = body.get("tags")
         system_tags = body.get("system_tags")
+
+        if tags is not None:
+            if not isinstance(tags, list):
+                return DBResponse(response_code=400, body="tags must be a list")
+            if not all(isinstance(t, str) for t in tags):
+                return DBResponse(
+                    response_code=400, body="All tag values must be strings"
+                )
+            tag_err = validate_tags(tags)
+            if tag_err is not None:
+                return DBResponse(response_code=422, body=tag_err)
 
         client_supports_heartbeats = has_heartbeat_capable_version_tag(system_tags)
         run_id = body.get("run_number")
@@ -368,6 +386,11 @@ class RunApi(object):
         if not all(isinstance(t, str) for t in chain(tags_to_add, tags_to_remove)):
             return DBResponse(response_code=400, body="All tag values must be strings")
 
+        for tag in chain(tags_to_add, tags_to_remove):
+            tag_err = validate_tag(tag)
+            if tag_err is not None:
+                return DBResponse(response_code=422, body=tag_err)
+
         tags_to_add_set = set(tags_to_add)
         tags_to_remove_set = set(tags_to_remove)
 
@@ -401,6 +424,11 @@ class RunApi(object):
                 return DBResponse(
                     response_code=200, body={"tags": list(next_run_tag_set)}
                 )
+            tag_set_err = validate_tag_set_size(
+                next_run_tag_set, existing_tags=existing_tag_set
+            )
+            if tag_set_err is not None:
+                return DBResponse(response_code=422, body=tag_set_err)
             next_run_tags = list(next_run_tag_set)
 
             update_db_response = await self._async_table.update_run_tags(
