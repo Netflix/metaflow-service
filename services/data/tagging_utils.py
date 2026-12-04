@@ -1,5 +1,57 @@
+from typing import Optional
+
 from services.data.db_utils import DBResponse
 import copy
+
+# Match Metaflow client limits in metaflow/tagging_util.py
+MAX_USER_TAG_SET_SIZE = 50
+MAX_TAG_SIZE = 500
+
+
+def validate_tag(tag: str) -> Optional[str]:
+    """Validate a single tag value against Metaflow client tagging rules.
+
+    Returns an error description if invalid, or None if valid.
+    """
+    if not isinstance(tag, str):
+        return "All tag values must be strings"
+    try:
+        tag.encode("utf-8")
+    except UnicodeError:
+        return "Tags must be UTF-8 encodable"
+    if not len(tag):
+        return "Tags must not be empty string"
+    if len(tag) > MAX_TAG_SIZE:
+        return "Tag is too long %d > %d" % (len(tag), MAX_TAG_SIZE)
+    return None
+
+
+def validate_tag_set_size(tags, existing_tags=None) -> Optional[str]:
+    """Ensure user tag count stays within MAX_USER_TAG_SET_SIZE.
+
+    Permits mutations that do not grow an already oversized existing tag set so
+    callers can remediate legacy oversized sets.
+    """
+    tag_set = frozenset(tags)
+    if len(tag_set) > MAX_USER_TAG_SET_SIZE:
+        if existing_tags is None or len(frozenset(existing_tags)) < len(tag_set):
+            return "Cannot increase size of tag set beyond %d" % (
+                MAX_USER_TAG_SET_SIZE,
+            )
+    return None
+
+
+def validate_tags(tags, existing_tags=None) -> Optional[str]:
+    """Validate a tag collection's set size and each tag value."""
+    tag_set = frozenset(tags)
+    size_err = validate_tag_set_size(tag_set, existing_tags=existing_tags)
+    if size_err is not None:
+        return size_err
+    for tag in tag_set:
+        tag_err = validate_tag(tag)
+        if tag_err is not None:
+            return tag_err
+    return None
 
 
 async def apply_run_tags_to_db_response(
