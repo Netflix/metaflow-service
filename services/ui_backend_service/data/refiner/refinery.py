@@ -91,8 +91,7 @@ class Refinery(object):
                     errors[target].get("message"),
                     errors[target].get("traceback"),
                 )
-
-            if target in data:
+            elif target in data:
                 success, value, detail, trace = unpack_processed_value(data[target])
                 if success:
                     record = await self.refine_record(record, value)
