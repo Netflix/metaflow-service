@@ -1,7 +1,8 @@
 from typing import List, Callable
 
-from .get_data_action import GetData
-from .utils import unpack_pathspec_with_attempt_id, artifact_value
+from services.utils import get_traceback_str
+from .get_data_action import GetData, cache_key_from_target
+from .utils import unpack_pathspec_with_attempt_id, artifact_value, error_event_msg
 
 from metaflow import DataArtifact
 
@@ -48,5 +49,22 @@ class GetArtifacts(GetData):
         """
         pathspec_without_attempt, attempt_id = unpack_pathspec_with_attempt_id(pathspec)
 
-        artifact = DataArtifact(pathspec_without_attempt, attempt=attempt_id)
+        try:
+            artifact = DataArtifact(pathspec_without_attempt, attempt=attempt_id)
+            _ = artifact.size
+        except Exception as ex:
+            if stream_output is not None:
+                artifact_key = cache_key_from_target(
+                    pathspec, "data:{}:".format(cls.__name__)
+                )
+                stream_output(
+                    error_event_msg(
+                        str(ex),
+                        ex.__class__.__name__,
+                        get_traceback_str(),
+                        artifact_key,
+                    )
+                )
+            return None
+
         return artifact_value(artifact)
