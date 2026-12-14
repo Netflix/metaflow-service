@@ -1,3 +1,4 @@
+import json
 from typing import List, Callable
 
 from .get_data_action import GetData
@@ -64,7 +65,12 @@ class GetParameters(GetData):
                 continue
             try:
                 if artifact.size < MAX_S3_SIZE:
-                    values[artifact_name] = artifact.data
+                    value = artifact.data
+                    try:
+                        json.dumps(value)
+                    except (TypeError, OverflowError):
+                        continue
+                    values[artifact_name] = value
                 else:
                     values[artifact_name] = "Artifact too large: {} bytes".format(
                         artifact.size
