@@ -293,6 +293,13 @@ operators_to_sql_values = {
 def bound_filter(op, term, key):
     "returns function that binds the key, and the term that should be compared to, on an item"
     _filter = operators_to_filters[op]
+    if term == "null" and op in ("eq", "is", "ne"):
+        # Null query terms refer to None, not the literal string "null".
+        _filter = (
+            (lambda item, term: item is not None)
+            if op == "ne"
+            else (lambda item, term: item is None)
+        )
 
     def _fn(item):
         try:
